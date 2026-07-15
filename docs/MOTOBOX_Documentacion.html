@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Documentación MOTOBOX</title>
+  <style>
+    body{font-family: Arial, Helvetica, sans-serif; line-height:1.6; padding:24px;}
+    h1,h2,h3{color:#0b2545}
+    table{border-collapse:collapse;width:100%;margin:8px 0}
+    table,th,td{border:1px solid #ddd}
+    th,td{padding:8px;text-align:left}
+    .emoji{font-size:1.2em}
+  </style>
+</head>
+<body>
+  <h1>Documentación del proyecto MOTOBOX <span class="emoji">🏍️✨</span></h1>
+  <p>MOTOBOX es una aplicación <strong>Next.js</strong> para gestión de reservas y presentación de servicios de lavado de motos.</p>
+
+  <h2>Contenido</h2>
+  <ul>
+    <li>Resumen</li>
+    <li>Requisitos</li>
+    <li>Instalación y ejecución</li>
+    <li>Estructura del proyecto</li>
+    <li>Componentes y funcionalidades</li>
+    <li>APIs</li>
+    <li>Datos y assets</li>
+    <li>Cambios rápidos (imagen, favicon)</li>
+    <li>Despliegue</li>
+  </ul>
+
+  <h2>Requisitos <span class="emoji">⚙️</span></h2>
+  <ul>
+    <li>Node.js 18+</li>
+    <li><code>pnpm</code> (o npm/yarn)</li>
+  </ul>
+
+  <h2>Instalación y ejecución <span class="emoji">🚀</span></h2>
+  <pre><code>pnpm install
+pnpm dev</code></pre>
+
+  <h2>Estructura del proyecto <span class="emoji">📁</span></h2>
+  <table>
+    <tr><th>Ruta</th><th>Descripción</th></tr>
+    <tr><td><code>app/</code></td><td>Rutas y layout principal de Next.js</td></tr>
+    <tr><td><code>components/</code></td><td>Componentes React reutilizables</td></tr>
+    <tr><td><code>lib/</code></td><td>Utilidades compartidas</td></tr>
+    <tr><td><code>data/</code></td><td>Datos de ejemplo</td></tr>
+    <tr><td><code>public/</code></td><td>Imágenes y assets públicos</td></tr>
+    <tr><td><code>app/api/</code></td><td>Endpoints API</td></tr>
+  </table>
+
+  <h2>Componentes principales <span class="emoji">🧩</span></h2>
+  <table>
+    <tr><th>Componente</th><th>Archivo</th><th>Descripción</th></tr>
+    <tr><td>Services</td><td><code>components/services.tsx</code></td><td>Muestra servicios y permite seleccionar</td></tr>
+    <tr><td>Booking</td><td><code>components/booking.tsx</code></td><td>Formulario de reservas y envío a WhatsApp</td></tr>
+    <tr><td>Navbar</td><td><code>components/navbar.tsx</code></td><td>Navegación principal</td></tr>
+  </table>
+
+  <h2>Funciones importantes <span class="emoji">🔍</span></h2>
+  <ul>
+    <li><strong>handleSelectService</strong> — guarda servicio en <code>localStorage</code> y dispara evento.</li>
+    <li><strong>loadAvailability</strong> — consulta disponibilidad vía API.</li>
+    <li><strong>handleSubmit</strong> — envía reserva a la API y abre WhatsApp.</li>
+    <li><strong>sendToWhatsApp</strong> — normaliza y codifica el mensaje (NFC + encodeURIComponent) y abre <code>https://api.whatsapp.com/send</code>.</li>
+  </ul>
+
+  <h2>APIs <span class="emoji">🛰️</span></h2>
+  <ul>
+    <li><code>POST /api/reservations</code> — crear reserva.</li>
+    <li><code>GET /api/reservations?availability=1&date=YYYY-MM-DD&washer=name</code> — disponibilidad.</li>
+  </ul>
+
+  <h2>Assets y datos <span class="emoji">📦</span></h2>
+  <table>
+    <tr><th>Uso</th><th>Archivo</th></tr>
+    <tr><td>Imagen Lavado Básico</td><td><code>public/moto_espuma_neon.png</code></td></tr>
+    <tr><td>Favicon</td><td><code>public/icon.svg</code></td></tr>
+  </table>
+
+  <h2>Cambios rápidos</h2>
+  <h3>Cambiar imagen de un servicio</h3>
+  <ol>
+    <li>Coloca la imagen en <code>public/</code>.</li>
+    <li>Actualiza la propiedad <code>image</code> en <code>components/services.tsx</code>.</li>
+  </ol>
+
+  <h3>Cambiar favicon</h3>
+  <p>Editar <code>app/layout.tsx</code> y ajustar <code>metadata.icons</code>.</p>
+
+  <h2>Emojis en WhatsApp ✅</h2>
+  <p>Se normaliza el texto con <code>message.normalize('NFC')</code> y se aplica <code>encodeURIComponent</code>. Si el cliente muestra <code>?</code>, puede ser una limitación del dispositivo o del emoji específico.</p>
+
+  <h2>Despliegue <span class="emoji">📦</span></h2>
+  <p>Recomendado en Vercel para compatibilidad con Next.js. Usar <code>pnpm build</code> y <code>pnpm start</code> para entornos autohospedados.</p>
+
+  <h2>Contacto / Soporte <span class="emoji">📬</span></h2>
+  <p>Si necesitas que exporte esto como un `.docx` nativo o PDF, puedo generarlo (necesitaré permiso para instalar dependencias o usar una herramienta externa).</p>
+
+</body>
+</html>
