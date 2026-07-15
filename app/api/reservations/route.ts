@@ -1,7 +1,10 @@
+export const runtime = 'nodejs'
+
 import { NextRequest, NextResponse } from 'next/server'
 import fs from 'fs/promises'
 import path from 'path'
 import { getCompanyIncome, getEmployeeCommission, getServicePrice } from '@/lib/pricing'
+import { createClient, SupabaseClient } from '@supabase/supabase-js'
 
 type ReservationStatus = 'scheduled' | 'attended' | 'no-show' | 'cancelled' | 'past' | 'expired'
 
@@ -49,6 +52,31 @@ type PassportInfo = {
 const DATA_FILE = path.join(process.cwd(), 'data', 'reservations.json')
 const ADMIN_CODE = process.env.ADMIN_CODE || 'MOTOBOXADMIN123'
 const RETENTION_DAYS = 32
+const IS_PRODUCTION = process.env.NODE_ENV === 'production'
+
+const SUPABASE_URL = process.env.SUPABASE_URL
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY || process.env.NEXT_PUBLIC_SUPABASE_KEY
+const SUPABASE_KEY_NAME = process.env.SUPABASE_SERVICE_ROLE_KEY ? 'SUPABASE_SERVICE_ROLE_KEY' : process.env.SUPABASE_KEY ? 'SUPABASE_KEY' : process.env.NEXT_PUBLIC_SUPABASE_KEY ? 'NEXT_PUBLIC_SUPABASE_KEY' : 'none'
+const useSupabase = Boolean(SUPABASE_URL && SUPABASE_KEY)
+let supabase: SupabaseClient | null = null
+if (useSupabase) {
+  try {
+    supabase = createClient(SUPABASE_URL!, SUPABASE_KEY!)
+    console.log('[reservations] Supabase client initialized')
+  } catch (e) {
+    console.error('[reservations] Supabase init failed', e)
+    supabase = null
+  }
+}
+
+console.log('[reservations] env status', {
+  NODE_ENV: process.env.NODE_ENV,
+  hasSupabaseUrl: Boolean(SUPABASE_URL),
+  hasSupabaseKey: Boolean(SUPABASE_KEY),
+  supabaseKeyName: SUPABASE_KEY_NAME,
+  useSupabase,
+  isProduction: IS_PRODUCTION,
+})
 
 function logServerError(context: string, error: unknown) {
   try {
@@ -155,6 +183,25 @@ function getExpiredSlots(
 
 async function readReservations(): Promise<Reservation[]> {
   try {
+    if (useSupabase && supabase) {
+      const { data, error } = await supabase.from('reservations').select('*')
+      if (error) {
+        logServerError('supabase.select', error)
+        return []
+      }
+      // Map DB rows (any) to Reservation
+      const now = new Date()
+      const normalized = (data as any[]).map((item) => normalizeReservation(item, now))
+      const pruned = normalized.filter((item) => !shouldPruneReservation(item, now))
+      return pruned.sort((a, b) => new Date(`${a.date}T${a.time}`).getTime() - new Date(`${b.date}T${b.time}`).getTime())
+    }
+
+    if (IS_PRODUCTION) {
+      const errorMessage = 'Missing Supabase configuration in production: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY / SUPABASE_KEY not set.'
+      logServerError('readReservations', errorMessage)
+      throw new Error(errorMessage)
+    }
+
     const file = await fs.readFile(DATA_FILE, 'utf8')
     const parsed = JSON.parse(file) as Array<Partial<Reservation>>
     const now = new Date()
@@ -165,7 +212,7 @@ async function readReservations(): Promise<Reservation[]> {
       await writeReservations(pruned)
     }
 
-    return pruned.sort((a, b) => new Date(`${a.date}T${a.time}`).getTime() - new Date(`${b.date}T${b.time}`).getTime())
+    return pruned.sort((a, b) => new Date(`${a.date}T${b.time}`).getTime() - new Date(`${a.date}T${b.time}`).getTime())
   } catch (err) {
     logServerError('readReservations', err)
     return []
@@ -173,6 +220,12 @@ async function readReservations(): Promise<Reservation[]> {
 }
 
 async function writeReservations(reservations: Reservation[]) {
+  if (IS_PRODUCTION) {
+    const errorMessage = 'Attempted file write in production. This is not allowed in serverless environments.'
+    logServerError('writeReservations', errorMessage)
+    throw new Error(errorMessage)
+  }
+
   await fs.mkdir(path.dirname(DATA_FILE), { recursive: true })
   await fs.writeFile(DATA_FILE, JSON.stringify(reservations, null, 2), 'utf8')
 }
@@ -327,6 +380,18 @@ function buildAccountingData(reservations: Reservation[]) {
 }
 
 async function saveReservations(reservations: Reservation[]) {
+  if (useSupabase && supabase) {
+    try {
+      // replace strategy: upsert each reservation by id
+      const rows = reservations.map((r) => ({ ...r }))
+      const { error } = await supabase.from('reservations').upsert(rows)
+      if (error) logServerError('supabase.upsert', error)
+    } catch (e) {
+      logServerError('saveReservations.supabase', e)
+    }
+    return
+  }
+
   await writeReservations(reservations)
 }
 

@@ -766,5 +766,29 @@
     "rescheduledAt": null,
     "createdAt": "2026-07-15T02:39:35.407Z",
     "updatedAt": "2026-07-15T02:39:35.407Z"
+  },
+  {
+    "id": "MB-MRLO2PRH-2PBS",
+    "name": "Test User",
+    "phone": "3000000001",
+    "date": "2026-07-16",
+    "time": "09:00",
+    "service": "Lavado Básico",
+    "washer": "Juan Peña",
+    "bikeModel": null,
+    "bikePlate": null,
+    "kilometers": null,
+    "chainWashed": false,
+    "waxed": false,
+    "notes": "test",
+    "freeService": false,
+    "status": "scheduled",
+    "attendanceStatus": null,
+    "cancellationReason": null,
+    "cancelledAt": null,
+    "rescheduledFrom": null,
+    "rescheduledAt": null,
+    "createdAt": "2026-07-15T05:56:00.365Z",
+    "updatedAt": "2026-07-15T05:56:00.365Z"
   }
 ]
