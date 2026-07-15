@@ -58,6 +58,14 @@ function logServerError(context: string, error: unknown) {
   }
 }
 
+// Module-level log to help diagnose initialization/runtime issues in production
+try {
+  // eslint-disable-next-line no-console
+  console.log('[reservations] module loaded', { NODE_ENV: process.env.NODE_ENV })
+} catch (e) {
+  // ignore
+}
+
 // Obtiene la fecha de hoy en formato local (no UTC)
 function getTodayDateLocal(): string {
   const today = new Date()
