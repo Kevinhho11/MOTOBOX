@@ -50,6 +50,14 @@ const DATA_FILE = path.join(process.cwd(), 'data', 'reservations.json')
 const ADMIN_CODE = process.env.ADMIN_CODE || 'MOTOBOXADMIN123'
 const RETENTION_DAYS = 32
 
+function logServerError(context: string, error: unknown) {
+  try {
+    console.error(`[reservations] ${context}:`, error)
+  } catch (e) {
+    // ignore
+  }
+}
+
 // Obtiene la fecha de hoy en formato local (no UTC)
 function getTodayDateLocal(): string {
   const today = new Date()
@@ -150,7 +158,8 @@ async function readReservations(): Promise<Reservation[]> {
     }
 
     return pruned.sort((a, b) => new Date(`${a.date}T${a.time}`).getTime() - new Date(`${b.date}T${b.time}`).getTime())
-  } catch {
+  } catch (err) {
+    logServerError('readReservations', err)
     return []
   }
 }
@@ -314,229 +323,244 @@ async function saveReservations(reservations: Reservation[]) {
 }
 
 export async function GET(req: NextRequest) {
-  const url = new URL(req.url)
-  const adminCode = url.searchParams.get('adminCode')
-  const availability = url.searchParams.get('availability')
-  const date = url.searchParams.get('date')
-  const washer = url.searchParams.get('washer') as Washer | null
-  const now = new Date()
+  try {
+    const url = new URL(req.url)
+    const adminCode = url.searchParams.get('adminCode')
+    const availability = url.searchParams.get('availability')
+    const date = url.searchParams.get('date')
+    const washer = url.searchParams.get('washer') as Washer | null
+    const now = new Date()
 
-  if (adminCode === ADMIN_CODE) {
+    if (adminCode === ADMIN_CODE) {
+      const reservations = await readReservations()
+      const activeReservations = reservations.filter((item) => item.status === 'scheduled')
+      const pastReservations = reservations.filter((item) => item.status !== 'scheduled')
+      
+      // Obtener slots expirados de hoy (sin filtro de lavador, el admin ve todos)
+      const expiredSlots = getExpiredSlots(getTodayDateLocal(), reservations, now)
+      const expiredCount = expiredSlots.length
+
+      return NextResponse.json({
+        reservations,
+        activeReservations,
+        pastReservations,
+        expiredSlots,
+        accounting: buildAccountingData(reservations),
+        summary: {
+          active: activeReservations.length,
+          past: pastReservations.length,
+          attended: reservations.filter((item) => item.status === 'attended').length,
+          noShow: reservations.filter((item) => item.status === 'no-show').length,
+          cancelled: reservations.filter((item) => item.status === 'cancelled').length,
+          expired: expiredCount,
+        },
+      })
+    }
+
+    const excludeId = url.searchParams.get('excludeId')
+    if (availability === '1') {
+      const reservations = await readReservations()
+      const filtered = reservations.filter((item) => {
+        const isSameDate = !date || item.date === date
+        const isSameWasher = !washer || item.washer === washer
+        const isActive = item.status === 'scheduled'
+        const isDifferentReservation = !excludeId || item.id !== excludeId
+        return isSameDate && isSameWasher && isActive && isDifferentReservation
+      })
+
+      return NextResponse.json(filtered)
+    }
+
+    const phone = url.searchParams.get('phone')
+    const id = url.searchParams.get('id')
+    if (!phone || !id) {
+      return NextResponse.json({ error: 'Faltan teléfono o código de reserva.' }, { status: 400 })
+    }
+
     const reservations = await readReservations()
-    const activeReservations = reservations.filter((item) => item.status === 'scheduled')
-    const pastReservations = reservations.filter((item) => item.status !== 'scheduled')
-    
-    // Obtener slots expirados de hoy (sin filtro de lavador, el admin ve todos)
-    const expiredSlots = getExpiredSlots(getTodayDateLocal(), reservations, now)
-    const expiredCount = expiredSlots.length
+    const found = reservations.find((item) => item.phone === phone && item.id === id)
+    if (!found) {
+      return NextResponse.json({ error: 'No se encontró la reserva con esos datos.' }, { status: 404 })
+    }
 
-    return NextResponse.json({
-      reservations,
-      activeReservations,
-      pastReservations,
-      expiredSlots,
-      accounting: buildAccountingData(reservations),
-      summary: {
-        active: activeReservations.length,
-        past: pastReservations.length,
-        attended: reservations.filter((item) => item.status === 'attended').length,
-        noShow: reservations.filter((item) => item.status === 'no-show').length,
-        cancelled: reservations.filter((item) => item.status === 'cancelled').length,
-        expired: expiredCount,
-      },
-    })
+    const passport = computePassport(reservations, found.phone, found.bikePlate, found.bikeModel, found.name)
+    return NextResponse.json({ reservation: found, passport })
+  } catch (err) {
+    logServerError('GET', err)
+    return NextResponse.json({ error: 'Error interno del servidor.' }, { status: 500 })
   }
-
-  const excludeId = url.searchParams.get('excludeId')
-  if (availability === '1') {
-    const reservations = await readReservations()
-    const filtered = reservations.filter((item) => {
-      const isSameDate = !date || item.date === date
-      const isSameWasher = !washer || item.washer === washer
-      const isActive = item.status === 'scheduled'
-      const isDifferentReservation = !excludeId || item.id !== excludeId
-      return isSameDate && isSameWasher && isActive && isDifferentReservation
-    })
-
-    return NextResponse.json(filtered)
-  }
-
-  const phone = url.searchParams.get('phone')
-  const id = url.searchParams.get('id')
-  if (!phone || !id) {
-    return NextResponse.json({ error: 'Faltan teléfono o código de reserva.' }, { status: 400 })
-  }
-
-  const reservations = await readReservations()
-  const found = reservations.find((item) => item.phone === phone && item.id === id)
-  if (!found) {
-    return NextResponse.json({ error: 'No se encontró la reserva con esos datos.' }, { status: 404 })
-  }
-
-  const passport = computePassport(reservations, found.phone, found.bikePlate, found.bikeModel, found.name)
-  return NextResponse.json({ reservation: found, passport })
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json()
-  const { name, phone, date, time, service, washer, bikeModel, bikePlate, kilometers, chainWashed, waxed, notes } = body || {}
+  try {
+    const body = await req.json()
+    const { name, phone, date, time, service, washer, bikeModel, bikePlate, kilometers, chainWashed, waxed, notes } = body || {}
 
-  if (!name || !phone || !date || !time || !service || !washer) {
-    return NextResponse.json({ error: 'Datos incompletos para crear la reserva.' }, { status: 400 })
-  }
-
-  if (!WASHERS.includes(washer)) {
-    return NextResponse.json({ error: 'Lavador seleccionado no válido.' }, { status: 400 })
-  }
-
-  const reservations = await readReservations()
-  // Validar conflicto: misma fecha, hora Y lavador
-  const slotConflict = reservations.some(
-    (item) => item.date === date && item.time === time && item.washer === washer && item.status === 'scheduled',
-  )
-  if (slotConflict) {
-    return NextResponse.json({ error: 'Ese horario ya está ocupado con este lavador.' }, { status: 409 })
-  }
-
-  const matching = reservations.filter((item) => matchesPerson(item, phone, bikePlate, name))
-  // Contar solo lavadas completadas (attended) para ver si es la 7ª
-  const attendedCount = matching.filter((item) => item.status === 'attended').length
-  // Nueva reservación será: attendedCount + 1
-  const washNumberForThisReservation = attendedCount + 1
-  const isFreeService = washNumberForThisReservation === 7
-  const now = new Date()
-
-  const reservation: Reservation = {
-    id: generateReservationId(),
-    name,
-    phone,
-    date,
-    time,
-    service,
-    washer,
-    bikeModel: bikeModel ?? null,
-    bikePlate: bikePlate ?? null,
-    kilometers: kilometers ?? null,
-    chainWashed: Boolean(chainWashed),
-    waxed: Boolean(waxed),
-    notes: notes || '',
-    freeService: isFreeService,
-    status: 'scheduled',
-    attendanceStatus: null,
-    cancellationReason: null,
-    cancelledAt: null,
-    rescheduledFrom: null,
-    rescheduledAt: null,
-    createdAt: now.toISOString(),
-    updatedAt: now.toISOString(),
-  }
-
-  reservations.push(reservation)
-  await saveReservations(reservations)
-  const passport = computePassport(reservations, phone, bikePlate, name)
-
-  return NextResponse.json({ reservation, passport })
-}
-
-export async function PATCH(req: NextRequest) {
-  const body = await req.json()
-  const { action, adminCode, id, phone, date, time, reason } = body || {}
-
-  if (!id) {
-    return NextResponse.json({ error: 'Debes indicar el código de la reserva.' }, { status: 400 })
-  }
-
-  const reservations = await readReservations()
-  const index = reservations.findIndex((item) => item.id === id)
-  if (index === -1) {
-    return NextResponse.json({ error: 'No se encontró la reserva.' }, { status: 404 })
-  }
-
-  const reservation = reservations[index]
-  const now = new Date()
-
-  if (action === 'mark-attended' || action === 'mark-no-show') {
-    if (adminCode !== ADMIN_CODE) {
-      return NextResponse.json({ error: 'Código administrativo incorrecto.' }, { status: 403 })
+    if (!name || !phone || !date || !time || !service || !washer) {
+      return NextResponse.json({ error: 'Datos incompletos para crear la reserva.' }, { status: 400 })
     }
 
-    if (reservation.status === 'cancelled' || reservation.status === 'attended' || reservation.status === 'no-show') {
-      return NextResponse.json({ error: 'Esta reserva ya fue cerrada.' }, { status: 409 })
+    if (!WASHERS.includes(washer)) {
+      return NextResponse.json({ error: 'Lavador seleccionado no válido.' }, { status: 400 })
     }
 
-    reservation.status = action === 'mark-attended' ? 'attended' : 'no-show'
-    reservation.attendanceStatus = action === 'mark-attended' ? 'attended' : 'no-show'
-    reservation.updatedAt = now.toISOString()
-    await saveReservations(reservations)
-
-    return NextResponse.json({ reservation })
-  }
-
-  if (action === 'cancel') {
-    if (!phone || !reason) {
-      return NextResponse.json({ error: 'Falta teléfono o motivo de cancelación.' }, { status: 400 })
-    }
-
-    if (reservation.phone !== phone) {
-      return NextResponse.json({ error: 'Los datos no coinciden con la reserva.' }, { status: 403 })
-    }
-
-    if (reservation.status !== 'scheduled') {
-      return NextResponse.json({ error: 'Esta reserva ya no se puede cancelar.' }, { status: 409 })
-    }
-
-    reservation.status = 'cancelled'
-    reservation.attendanceStatus = null
-    reservation.cancellationReason = reason
-    reservation.cancelledAt = now.toISOString()
-    reservation.updatedAt = now.toISOString()
-    await saveReservations(reservations)
-
-    return NextResponse.json({ reservation })
-  }
-
-  if (action === 'reschedule') {
-    if (!phone || !date || !time) {
-      return NextResponse.json({ error: 'Falta teléfono, fecha o hora para reprogramar.' }, { status: 400 })
-    }
-
-    if (reservation.phone !== phone) {
-      return NextResponse.json({ error: 'Los datos no coinciden con la reserva.' }, { status: 403 })
-    }
-
-    if (reservation.status !== 'scheduled') {
-      return NextResponse.json({ error: 'Esta reserva ya no se puede reprogramar.' }, { status: 409 })
-    }
-
-    const selectedDateTime = parseReservationDateTime(date, time)
-    if (!selectedDateTime) {
-      return NextResponse.json({ error: 'La nueva fecha o hora no son válidas.' }, { status: 400 })
-    }
-
-    if (selectedDateTime.getTime() < now.getTime()) {
-      return NextResponse.json({ error: 'No puedes reprogramar a una fecha o hora pasada.' }, { status: 409 })
-    }
-
-    const conflict = reservations.some(
-      (item) => item.id !== reservation.id && item.date === date && item.time === time && item.washer === reservation.washer && item.status === 'scheduled',
+    const reservations = await readReservations()
+    // Validar conflicto: misma fecha, hora Y lavador
+    const slotConflict = reservations.some(
+      (item) => item.date === date && item.time === time && item.washer === washer && item.status === 'scheduled',
     )
-    if (conflict) {
+    if (slotConflict) {
       return NextResponse.json({ error: 'Ese horario ya está ocupado con este lavador.' }, { status: 409 })
     }
 
-    reservation.rescheduledFrom = `${reservation.date} ${reservation.time}`
-    reservation.rescheduledAt = now.toISOString()
-    reservation.previousDate = reservation.date
-    reservation.previousTime = reservation.time
-    reservation.date = date
-    reservation.time = time
-    reservation.updatedAt = now.toISOString()
-    await saveReservations(reservations)
+    const matching = reservations.filter((item) => matchesPerson(item, phone, bikePlate, name))
+    // Contar solo lavadas completadas (attended) para ver si es la 7ª
+    const attendedCount = matching.filter((item) => item.status === 'attended').length
+    // Nueva reservación será: attendedCount + 1
+    const washNumberForThisReservation = attendedCount + 1
+    const isFreeService = washNumberForThisReservation === 7
+    const now = new Date()
 
-    const passport = computePassport(reservations, reservation.phone, reservation.bikePlate, reservation.bikeModel, reservation.name)
+    const reservation: Reservation = {
+      id: generateReservationId(),
+      name,
+      phone,
+      date,
+      time,
+      service,
+      washer,
+      bikeModel: bikeModel ?? null,
+      bikePlate: bikePlate ?? null,
+      kilometers: kilometers ?? null,
+      chainWashed: Boolean(chainWashed),
+      waxed: Boolean(waxed),
+      notes: notes || '',
+      freeService: isFreeService,
+      status: 'scheduled',
+      attendanceStatus: null,
+      cancellationReason: null,
+      cancelledAt: null,
+      rescheduledFrom: null,
+      rescheduledAt: null,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    }
+
+    reservations.push(reservation)
+    await saveReservations(reservations)
+    const passport = computePassport(reservations, phone, bikePlate, name)
 
     return NextResponse.json({ reservation, passport })
+  } catch (err) {
+    logServerError('POST', err)
+    return NextResponse.json({ error: 'Error interno del servidor.' }, { status: 500 })
   }
+}
 
-  return NextResponse.json({ error: 'Acción no soportada.' }, { status: 400 })
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = await req.json()
+    const { action, adminCode, id, phone, date, time, reason } = body || {}
+
+    if (!id) {
+      return NextResponse.json({ error: 'Debes indicar el código de la reserva.' }, { status: 400 })
+    }
+
+    const reservations = await readReservations()
+    const index = reservations.findIndex((item) => item.id === id)
+    if (index === -1) {
+      return NextResponse.json({ error: 'No se encontró la reserva.' }, { status: 404 })
+    }
+
+    const reservation = reservations[index]
+    const now = new Date()
+
+    if (action === 'mark-attended' || action === 'mark-no-show') {
+      if (adminCode !== ADMIN_CODE) {
+        return NextResponse.json({ error: 'Código administrativo incorrecto.' }, { status: 403 })
+      }
+
+      if (reservation.status === 'cancelled' || reservation.status === 'attended' || reservation.status === 'no-show') {
+        return NextResponse.json({ error: 'Esta reserva ya fue cerrada.' }, { status: 409 })
+      }
+
+      reservation.status = action === 'mark-attended' ? 'attended' : 'no-show'
+      reservation.attendanceStatus = action === 'mark-attended' ? 'attended' : 'no-show'
+      reservation.updatedAt = now.toISOString()
+      await saveReservations(reservations)
+
+      return NextResponse.json({ reservation })
+    }
+
+    if (action === 'cancel') {
+      if (!phone || !reason) {
+        return NextResponse.json({ error: 'Falta teléfono o motivo de cancelación.' }, { status: 400 })
+      }
+
+      if (reservation.phone !== phone) {
+        return NextResponse.json({ error: 'Los datos no coinciden con la reserva.' }, { status: 403 })
+      }
+
+      if (reservation.status !== 'scheduled') {
+        return NextResponse.json({ error: 'Esta reserva ya no se puede cancelar.' }, { status: 409 })
+      }
+
+      reservation.status = 'cancelled'
+      reservation.attendanceStatus = null
+      reservation.cancellationReason = reason
+      reservation.cancelledAt = now.toISOString()
+      reservation.updatedAt = now.toISOString()
+      await saveReservations(reservations)
+
+      return NextResponse.json({ reservation })
+    }
+
+    if (action === 'reschedule') {
+      if (!phone || !date || !time) {
+        return NextResponse.json({ error: 'Falta teléfono, fecha o hora para reprogramar.' }, { status: 400 })
+      }
+
+      if (reservation.phone !== phone) {
+        return NextResponse.json({ error: 'Los datos no coinciden con la reserva.' }, { status: 403 })
+      }
+
+      if (reservation.status !== 'scheduled') {
+        return NextResponse.json({ error: 'Esta reserva ya no se puede reprogramar.' }, { status: 409 })
+      }
+
+      const selectedDateTime = parseReservationDateTime(date, time)
+      if (!selectedDateTime) {
+        return NextResponse.json({ error: 'La nueva fecha o hora no son válidas.' }, { status: 400 })
+      }
+
+      if (selectedDateTime.getTime() < now.getTime()) {
+        return NextResponse.json({ error: 'No puedes reprogramar a una fecha o hora pasada.' }, { status: 409 })
+      }
+
+      const conflict = reservations.some(
+        (item) => item.id !== reservation.id && item.date === date && item.time === time && item.washer === reservation.washer && item.status === 'scheduled',
+      )
+      if (conflict) {
+        return NextResponse.json({ error: 'Ese horario ya está ocupado con este lavador.' }, { status: 409 })
+      }
+
+      reservation.rescheduledFrom = `${reservation.date} ${reservation.time}`
+      reservation.rescheduledAt = now.toISOString()
+      reservation.previousDate = reservation.date
+      reservation.previousTime = reservation.time
+      reservation.date = date
+      reservation.time = time
+      reservation.updatedAt = now.toISOString()
+      await saveReservations(reservations)
+
+      const passport = computePassport(reservations, reservation.phone, reservation.bikePlate, reservation.bikeModel, reservation.name)
+
+      return NextResponse.json({ reservation, passport })
+    }
+
+    return NextResponse.json({ error: 'Acción no soportada.' }, { status: 400 })
+  } catch (err) {
+    logServerError('PATCH', err)
+    return NextResponse.json({ error: 'Error interno del servidor.' }, { status: 500 })
+  }
 }

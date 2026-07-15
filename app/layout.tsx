@@ -1,4 +1,3 @@
-import { Analytics } from '@vercel/analytics/next'
 import type { Metadata } from 'next'
 import { Quantico } from 'next/font/google'
 import { Loader } from '@/components/loader'
@@ -35,7 +34,7 @@ export default function RootLayout({
       <body className="font-sans antialiased bg-background">
         <Loader />
         {children}
-        {process.env.NODE_ENV === 'production' && <Analytics />}
+        {/* Vercel Analytics disabled to avoid missing script errors in deployments */}
       </body>
     </html>
   )
