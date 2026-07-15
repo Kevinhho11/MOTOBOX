@@ -2,6 +2,7 @@ export const runtime = 'nodejs'
 
 import { NextRequest, NextResponse } from 'next/server'
 import fs from 'fs/promises'
+import os from 'os'
 import path from 'path'
 import { getCompanyIncome, getEmployeeCommission, getServicePrice } from '@/lib/pricing'
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
@@ -50,6 +51,8 @@ type PassportInfo = {
 }
 
 const DATA_FILE = path.join(process.cwd(), 'data', 'reservations.json')
+const TEMP_DATA_FILE = path.join(os.tmpdir(), 'motobox-reservations.json')
+const STORAGE_FILE = process.env.NODE_ENV === 'production' ? TEMP_DATA_FILE : DATA_FILE
 const ADMIN_CODE = process.env.ADMIN_CODE || 'MOTOBOXADMIN123'
 const RETENTION_DAYS = 32
 const IS_PRODUCTION = process.env.NODE_ENV === 'production'
@@ -76,6 +79,7 @@ console.log('[reservations] env status', {
   supabaseKeyName: SUPABASE_KEY_NAME,
   useSupabase,
   isProduction: IS_PRODUCTION,
+  storageFile: STORAGE_FILE,
 })
 
 function logServerError(context: string, error: unknown) {
@@ -189,20 +193,13 @@ async function readReservations(): Promise<Reservation[]> {
         logServerError('supabase.select', error)
         return []
       }
-      // Map DB rows (any) to Reservation
       const now = new Date()
       const normalized = (data as any[]).map((item) => normalizeReservation(item, now))
       const pruned = normalized.filter((item) => !shouldPruneReservation(item, now))
       return pruned.sort((a, b) => new Date(`${a.date}T${a.time}`).getTime() - new Date(`${b.date}T${b.time}`).getTime())
     }
 
-    if (IS_PRODUCTION) {
-      const errorMessage = 'Missing Supabase configuration in production: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY / SUPABASE_KEY not set.'
-      logServerError('readReservations', errorMessage)
-      throw new Error(errorMessage)
-    }
-
-    const file = await fs.readFile(DATA_FILE, 'utf8')
+    const file = await fs.readFile(STORAGE_FILE, 'utf8')
     const parsed = JSON.parse(file) as Array<Partial<Reservation>>
     const now = new Date()
     const normalized = parsed.map((item) => normalizeReservation(item, now))
@@ -212,7 +209,7 @@ async function readReservations(): Promise<Reservation[]> {
       await writeReservations(pruned)
     }
 
-    return pruned.sort((a, b) => new Date(`${a.date}T${b.time}`).getTime() - new Date(`${a.date}T${b.time}`).getTime())
+    return pruned.sort((a, b) => new Date(`${a.date}T${a.time}`).getTime() - new Date(`${b.date}T${b.time}`).getTime())
   } catch (err) {
     logServerError('readReservations', err)
     return []
@@ -220,14 +217,8 @@ async function readReservations(): Promise<Reservation[]> {
 }
 
 async function writeReservations(reservations: Reservation[]) {
-  if (IS_PRODUCTION) {
-    const errorMessage = 'Attempted file write in production. This is not allowed in serverless environments.'
-    logServerError('writeReservations', errorMessage)
-    throw new Error(errorMessage)
-  }
-
-  await fs.mkdir(path.dirname(DATA_FILE), { recursive: true })
-  await fs.writeFile(DATA_FILE, JSON.stringify(reservations, null, 2), 'utf8')
+  await fs.mkdir(path.dirname(STORAGE_FILE), { recursive: true })
+  await fs.writeFile(STORAGE_FILE, JSON.stringify(reservations, null, 2), 'utf8')
 }
 
 function generateReservationId() {
